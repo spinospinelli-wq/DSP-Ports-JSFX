@@ -1,9 +1,10 @@
-Version: 1.0
+Version: 1.1
 desc: Dr. Nine Drum Synthesizer (9W9 port) by chmaha
 tags: instrument
 author: chmaha
 changelog:
   Initial release.
+  Added 12/8 - 1/8T specific handling - as
 about:
   TR-909 style drum machine: circuit-modelled kick, snare, toms, rim shot and hand clap,
   sampled hi-hats, ride and crash, per-voice drive, distortion, pan and reverb/delay sends,
@@ -912,10 +913,14 @@ function voice_note(w)
   );
 );
 
-function pat_row(p, r, str) local(i)
+function pat_row(p, r, str) local(i, L)
 (
+  L = plen[p] > 0 ? (plen[p] < 16 ? plen[p] : 16) : 16;
   i = 0;
-  loop(16, seqm[p * 192 + r * 16 + i] = str_getchar(str, i) == 'x'; i += 1; );
+  loop(16,
+    i < L ? seqm[p * 192 + r * 16 + i] = str_getchar(str, i) == 'x' : seqm[p * 192 + r * 16 + i] = 0;
+    i += 1;
+  );
 );
 
 function seq_factory() local(p)
@@ -949,17 +954,48 @@ function seq_hit(c, off, acc) local(w, n)
   );
 );
 
+function seq_step_beats(sc) (
+  sc === 0 ? 0.25 : sc === 1 ? 1 / 6 : sc === 2 ? 0.5 : sc === 3 ? 1 / 3 : 0.125;
+);
+
+function seq_bar_beats() local(num, den)
+(
+  num = ts_num > 0 ? ts_num : 4;
+  den = ts_denom > 0 ? ts_denom : 4;
+  (num * 4.0) / den;
+);
+
+function seq_pattern_length(p) local(step, bar)
+(
+  step = seq_step_beats(pscl[p]);
+  bar = seq_bar_beats();
+  max(1, floor(bar / step + 0.5));
+);
+
+function seq_triplet_group(s, p, L) (
+  pscl[p] == 3 && L == 12 && s < 12 ? floor(s / 3) : s;
+);
+
+function seq_triplet_palette(i) local(g) (
+  i = max(0, min(3, i));
+  i == 0 ? ( gr = 0.91; gg = 0.21; gb = 0.22; ) :
+  i == 1 ? ( gr = 0.26; gg = 0.74; gb = 0.34; ) :
+  i == 2 ? ( gr = 0.94; gg = 0.73; gb = 0.20; ) :
+  ( gr = 0.34; gg = 0.49; gb = 0.94; );
+);
+
 function seq_block(bp, prev) local(spb, be, sb, d, g, s, t, L, base, off, c, acc)
 (
   spb = (srate * 60) / tempo;
   be = bp + samplesblock / spb;
   !seq_run ? ( seq_run = 1; pat_cur = seq_sel; );
-  sb = pscl[pat_cur] === 0 ? 0.25 : pscl[pat_cur] === 1 ? 1 / 6 : pscl[pat_cur] === 2 ? 0.5 : pscl[pat_cur] === 3 ? 1 / 3 : 0.125;
+  sb = seq_step_beats(pscl[pat_cur]);
   d = seq_shuf / 48 * (sb / 0.25);
   nl_len = floor(spb * sb * 0.5);
   g = floor((bp - d) / sb) - 1;
   while (g * sb < be + sb) (
     L = max(1, plen[pat_cur]);
+    ts_denom > 0 && ts_denom !== 4 ? L = seq_pattern_length(pat_cur);
     s = g - floor(g / L) * L;
     t = g * sb + (s & 1 ? d : 0);
     off = floor((t - bp) * spb + 0.0001);
@@ -968,6 +1004,7 @@ function seq_block(bp, prev) local(spb, be, sb, d, g, s, t, L, base, off, c, acc
       s === 0 && pat_cur !== seq_sel ? (
         pat_cur = seq_sel;
         L = max(1, plen[pat_cur]);
+        ts_denom > 0 && ts_denom !== 4 ? L = seq_pattern_length(pat_cur);
         s = g - floor(g / L) * L;
       );
       base = pat_cur * 192;
@@ -1801,8 +1838,8 @@ function pat_page() local(p, x, y, r, s, QX, QY, QW, QH, on, base, L, hov, pl, s
     loop(16,
       x = 124 + s * cw;
       QX = sx(x); QY = sy(y); QW = (cw - 5) * z; QH = 24 * z;
-      on = seqm[base + k * 16 + s];
-      grp_col(s);
+      on = s < L ? seqm[base + k * 16 + s] : 0;
+      (pscl[p] == 3 && L == 12 && s < 12) ? seq_triplet_palette(seq_triplet_group(s, p, L)) : grp_col(seq_triplet_group(s, p, L));
       hov = hit(x, y, cw - 5, 24);
       gfx_set(0.05, 0.05, 0.05, 1);
       gfx_rect(QX - z, QY - z, QW + 2 * z, QH + 2 * z, 1);
@@ -1811,15 +1848,25 @@ function pat_page() local(p, x, y, r, s, QX, QY, QW, QH, on, base, L, hov, pl, s
       s >= L ? ( gfx_set(0.05, 0.05, 0.05, 0.62); gfx_rect(QX, QY, QW, QH, 1); );
       (seq_step == s && seq_pat == p) ? ( gfx_set(1, 1, 1, 0.30); gfx_rect(QX, QY, QW, QH, 1); );
       hov ? ( gfx_set(1, 1, 1, 0.12); gfx_rect(QX, QY, QW, QH, 1); );
-      (mouse_click && hov) ? ( paint_v = !on; paint_on = 1; mouse_click = 0; );
-      (paint_on && hov && (mouse_cap & 1)) ? ( seqm[base + k * 16 + s] !== paint_v ? ( seqm[base + k * 16 + s] = paint_v; pat_dirty = 1; ); );
+      (mouse_click && hov && s < L) ? ( paint_v = !on; paint_on = 1; mouse_click = 0; );
+      (paint_on && hov && s < L && (mouse_cap & 1)) ? ( seqm[base + k * 16 + s] !== paint_v ? ( seqm[base + k * 16 + s] = paint_v; pat_dirty = 1; ); );
       s += 1;
     );
     r += 1;
   );
   font(8.5, 'b');
   s = 0;
-  loop(16, sprintf(#sn, "%d", s + 1); gfx_set(0.25, 0.25, 0.27, 1); text_c(#sn, 124 + s * cw + (cw - 5) * 0.5, 463); s += 1; );
+  loop(16,
+    s < L ? (
+      sprintf(#sn, "%d", s + 1);
+      gfx_set(0.25, 0.25, 0.27, 1);
+      text_c(#sn, 124 + s * cw + (cw - 5) * 0.5, 463);
+    ) : (
+      gfx_set(0.10, 0.10, 0.11, 0.18);
+      gfx_rect(sx(124 + s * cw), sy(458), (cw - 5) * z, 2 * z, 1);
+    );
+    s += 1;
+  );
 );
 
 function pad(c) local(x, y, w, h, QX, QY, QW, QH, hov, t, lit, vel) (
